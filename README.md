@@ -27,12 +27,12 @@ Script that **removes every Microsoft Visual C++ Redistributable** installed on 
 - ✅ Leaves alone the *Debug Runtime* packages of Visual Studio and the hidden components owned by a bundle
 - ✅ Checks the system again at the end and reports anything still installed
 - ✅ **Reinstall** option: installs the latest Visual C++ v14 Redistributable (x64 and x86) with `winget`
-- ✅ Detailed log (`remove-vcredist-log.txt`), CSV report (`remove-vcredist-report.csv`) and meaningful exit codes
+- ✅ Detailed log (`remove-vcredist-log.txt`), CSV report (`remove-vcredist-report.csv`) and exit codes that tell how the run went (see below)
 
 ## 🚀 Usage
 
 1. Download **both** files (`remove-vcredist.bat` and `remove-vcredist.ps1`) into the same folder, or download the repository as a ZIP
-2. Right-click `remove-vcredist.bat` and choose "Run as administrator" (or just run it normally, it will request elevation on its own)
+2. Right-click `remove-vcredist.bat` and choose "Run as administrator" (or run it normally: it asks for elevation on its own)
 3. **Recommended:** choose **[D]** first to preview what would be removed
 4. Run it again and choose **[R]** to remove everything and reinstall the latest runtime, or **[Y]** to remove only
 5. Restart your PC to complete the removal
@@ -78,11 +78,11 @@ Not removed: the `Debug Runtime` packages (they belong to Visual Studio) and the
 
 ## 🛠️ How it works
 
-1. **Scan** – reads the registry and lists the matching packages
-2. **Bundles** – runs the cached setup of each bundle (2012 and later) in quiet mode
-3. **MSI packages** – uninstalls the remaining packages with `msiexec /x`, skipping those already removed by their bundle
-4. **Verification** – scans the registry again and reports anything still installed
-5. **Reinstall** (optional) – installs `Microsoft.VCRedist.2015+.x64` and `Microsoft.VCRedist.2015+.x86` with `winget`
+1. **Scan**: reads the registry and lists the matching packages
+2. **Bundles**: runs the cached setup of each bundle (2012 and later) in quiet mode
+3. **MSI packages**: uninstalls the remaining packages with `msiexec /x`, skipping those already removed by their bundle
+4. **Verification**: scans the registry again and reports anything still installed
+5. **Reinstall** (optional): installs `Microsoft.VCRedist.2015+.x64` and `Microsoft.VCRedist.2015+.x86` with `winget`
 
 ### Exit codes
 
