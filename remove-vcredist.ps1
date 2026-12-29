@@ -399,14 +399,23 @@ else {
         Out-Log ''
         Out-Log 'Verification' 'White'
         $remaining = @(Get-VCRedistPackage)
-        if ($remaining.Count -eq 0) {
-            Write-Status 'No Visual C++ Redistributable is left on the system' 'OK'
-        }
+        $hidden = @(Get-HiddenRuntime)
         foreach ($package in $remaining) {
-            Write-Status "Still installed: $($package.Name) (it may be required by another product, e.g. Visual Studio)" 'WARN'
-            foreach ($row in $results) {
-                if ($row.ProductCode -eq $package.Key) { $row.Result = 'Still installed' }
+            $row = $results | Where-Object { $_.ProductCode -eq $package.Key } | Select-Object -First 1
+            if ($row -and $row.Result -like 'Failed*') {
+                Write-Status "Still installed: $($package.Name) ($($row.Result))" 'WARN'
+                continue
             }
+            Write-Status "Still installed: $($package.Name) (it may be required by another product, e.g. Visual Studio)" 'WARN'
+            if ($row) { $row.Result = 'Still installed' }
+        }
+        if ($hidden.Count -gt 0) {
+            $level = if ($remaining.Count -eq 0) { 'WARN' } else { 'INFO' }
+            Write-Status "$($hidden.Count) hidden runtime(s) still installed: used by another product (e.g. Visual Studio) or left by a damaged setup" $level
+            foreach ($runtime in $hidden) { Out-Log "       $($runtime.Name)  [$($runtime.Key)]" }
+        }
+        elseif ($remaining.Count -eq 0) {
+            Write-Status 'No Visual C++ Redistributable is left on the system' 'OK'
         }
     }
 }
