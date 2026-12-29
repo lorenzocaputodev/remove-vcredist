@@ -3,7 +3,7 @@
 All notable changes to this project are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.1.0] - 2026-12-29
 
 ### Added
 - The final check also reports the hidden runtimes that are still installed.
@@ -41,4 +41,5 @@ Initial release.
 - Verification after the removal, log file, CSV report and exit codes (`0` success, `1` warnings, `2` fatal error).
 - Unit tests and a GitHub Actions workflow (PSScriptAnalyzer, tests, dry run).
 
+[1.1.0]: https://github.com/lorenzocaputodev/remove-vcredist/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/lorenzocaputodev/remove-vcredist/releases/tag/v1.0.0
