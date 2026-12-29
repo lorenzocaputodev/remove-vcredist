@@ -111,10 +111,10 @@ $guid = '{1D8E6291-B0D5-35EC-8441-6616F567A0F7}'
 $msi = Get-UninstallCommand ([pscustomobject]@{ Key = $guid; Uninstall = "MsiExec.exe /X$guid"; QuietUninstall = ''; WindowsInstaller = 1 })
 Assert-Equal $msi.Kind 'MSI' 'msi kind'
 Assert-Equal $msi.FilePath 'msiexec.exe' 'msi file'
-Assert-Equal $msi.Arguments "/x $guid /qn /norestart" 'msi arguments'
+Assert-Equal $msi.Arguments "/x $guid /qn /norestart MSIRESTARTMANAGERCONTROL=Disable" 'msi arguments'
 
 $msiModify = Get-UninstallCommand ([pscustomobject]@{ Key = $guid; Uninstall = "MsiExec.exe /I$guid"; QuietUninstall = ''; WindowsInstaller = $null })
-Assert-Equal $msiModify.Arguments "/x $guid /qn /norestart" 'msi /I entry is uninstalled with /x'
+Assert-Equal $msiModify.Arguments "/x $guid /qn /norestart MSIRESTARTMANAGERCONTROL=Disable" 'msi /I entry is uninstalled with /x'
 
 $bundleKey = '{0e3bb569-69d6-4c34-bff9-c2f81db5e5f0}'
 $bundleExe = "C:\ProgramData\Package Cache\$bundleKey\VC_redist.x64.exe"
@@ -133,6 +133,26 @@ Assert-Equal $bundleNoQuiet.Arguments '/uninstall /quiet /norestart' 'bundle wit
 
 $none = Get-UninstallCommand ([pscustomobject]@{ Key = 'Something'; Uninstall = ''; QuietUninstall = ''; WindowsInstaller = $null })
 Assert-Equal ($null -eq $none) $true 'no uninstall command'
+
+# --- winget ---
+$captured = Invoke-CapturedProcess -FilePath "$env:SystemRoot\System32\cmd.exe" -Arguments '/c echo hello& exit 5' -TimeoutSeconds 30
+Assert-Equal $captured.ExitCode 5 'captured exit code'
+Assert-Equal $captured.Output.Trim() 'hello' 'captured output'
+$timeoutMessage = ''
+try { $null = Invoke-CapturedProcess -FilePath "$env:SystemRoot\System32\ping.exe" -Arguments '-n 30 127.0.0.1' -TimeoutSeconds 1 }
+catch { $timeoutMessage = $_.Exception.Message }
+Assert-Equal $timeoutMessage 'timed out after 1 seconds' 'stuck process is stopped'
+
+# --- Another installation in progress ---
+$script:FakeExitCodes = New-Object System.Collections.Generic.Queue[int]
+$script:Waits = 0
+function Invoke-ExternalProcess { return $script:FakeExitCodes.Dequeue() }
+function Wait-WindowsInstaller { $script:Waits++ }
+1618, 1618, 0 | ForEach-Object { $script:FakeExitCodes.Enqueue($_) }
+Assert-Equal (Invoke-UninstallCommand $msi) 0 'uninstall retried while another installation is running'
+Assert-Equal $script:Waits 2 'waits before each new attempt'
+1618, 1618, 1618, 0 | ForEach-Object { $script:FakeExitCodes.Enqueue($_) }
+Assert-Equal (Invoke-UninstallCommand $msi) 1618 'gives up after three attempts'
 
 # --- Exit codes ---
 Assert-Equal (Get-ExitCodeResult 0).Success $true 'exit 0 succeeds'

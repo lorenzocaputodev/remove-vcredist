@@ -55,6 +55,8 @@ $script:LogDir = $null
 $script:WarningCount = 0
 
 $UninstallTimeoutSeconds = 600
+$InstallerBusyTimeoutSeconds = 120
+$InstallerBusyAttempts = 3
 
 # --- Detection rules ------------------------------------------
 
@@ -163,10 +165,40 @@ function Invoke-ExternalProcess {
     $process = Start-Process @startArgs
     $null = $process.Handle
     if (-not $process.WaitForExit($UninstallTimeoutSeconds * 1000)) {
-        Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
+        $null = & "$env:SystemRoot\System32\taskkill.exe" /PID $process.Id /T /F 2>&1
         throw "timed out after $UninstallTimeoutSeconds seconds"
     }
     return $process.ExitCode
+}
+
+function Invoke-CapturedProcess {
+    param([string]$FilePath, [string]$Arguments, [int]$TimeoutSeconds)
+
+    $startInfo = New-Object System.Diagnostics.ProcessStartInfo $FilePath, $Arguments
+    $startInfo.UseShellExecute = $false
+    $startInfo.CreateNoWindow = $true
+    $startInfo.RedirectStandardOutput = $true
+    $startInfo.StandardOutputEncoding = $Utf8NoBom
+    $process = [System.Diagnostics.Process]::Start($startInfo)
+    $output = $process.StandardOutput.ReadToEndAsync()
+    if (-not $process.WaitForExit($TimeoutSeconds * 1000)) {
+        $null = & "$env:SystemRoot\System32\taskkill.exe" /PID $process.Id /T /F 2>&1
+        throw "timed out after $TimeoutSeconds seconds"
+    }
+    $text = if ($output.Wait(5000)) { $output.Result } else { '' }
+    return [pscustomobject]@{ ExitCode = $process.ExitCode; Output = $text }
+}
+
+function Wait-WindowsInstaller {
+    $deadline = (Get-Date).AddSeconds($InstallerBusyTimeoutSeconds)
+    while ((Get-Date) -lt $deadline) {
+        $mutex = $null
+        try { $busy = [Threading.Mutex]::TryOpenExisting('Global\_MSIExecute', [ref]$mutex) }
+        catch { $busy = $true }
+        if ($mutex) { $mutex.Dispose() }
+        if (-not $busy) { return }
+        Start-Sleep -Seconds 5
+    }
 }
 
 # --- Package detection ----------------------------------------
@@ -197,7 +229,7 @@ function Get-UninstallCommand {
         if ($Package.Key -match ('^' + $GuidPattern + '$')) { $guid = $Package.Key }
         elseif ($Package.Uninstall -match ('(' + $GuidPattern + ')')) { $guid = $Matches[1] }
         if ($guid) {
-            return [pscustomobject]@{ Kind = 'MSI'; FilePath = 'msiexec.exe'; Arguments = "/x $guid /qn /norestart" }
+            return [pscustomobject]@{ Kind = 'MSI'; FilePath = 'msiexec.exe'; Arguments = "/x $guid /qn /norestart MSIRESTARTMANAGERCONTROL=Disable" }
         }
     }
 
@@ -261,6 +293,17 @@ function Get-ExitCodeResult {
 
 # --- Removal --------------------------------------------------
 
+function Invoke-UninstallCommand {
+    param($Command)
+
+    for ($attempt = 1; ; $attempt++) {
+        $exitCode = Invoke-ExternalProcess $Command.FilePath $Command.Arguments
+        if ($exitCode -ne 1618 -or $attempt -ge $InstallerBusyAttempts) { return $exitCode }
+        Write-Status 'Another installation is in progress: waiting for it to finish'
+        Wait-WindowsInstaller
+    }
+}
+
 function Uninstall-VCRedistPackage {
     param($Package)
 
@@ -298,7 +341,7 @@ function Uninstall-VCRedistPackage {
 
     Write-Status "Running: $display"
     try {
-        $exitCode = Invoke-ExternalProcess $command.FilePath $command.Arguments
+        $exitCode = Invoke-UninstallCommand $command
     }
     catch {
         Write-Status "Failed: $($_.Exception.Message)" 'WARN'
