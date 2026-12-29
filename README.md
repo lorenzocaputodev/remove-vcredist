@@ -23,10 +23,10 @@ Script that **removes every Microsoft Visual C++ Redistributable** installed on 
 - ✅ **Dry run**: lists every package and the exact command that would be run, and changes nothing
 - ✅ Finds the packages in both the 64-bit and the 32-bit (`WOW6432Node`) registry views
 - ✅ Also removes the orphan *Minimum Runtime* / *Additional Runtime* entries left behind by broken 2012 and 2013 installations
-- ✅ Uninstalls the setup bundles first (`/uninstall /quiet /norestart`), then the MSI packages (`msiexec /x {GUID} /qn /norestart`), with a timeout so a stuck uninstaller cannot hang the script
+- ✅ Uninstalls the setup bundles first (`/uninstall /quiet /norestart`), then the MSI packages (`msiexec /x {GUID} /qn /norestart`), with a timeout so a stuck uninstaller cannot hang the script; if another installation is running, it waits and tries again
 - ✅ Leaves alone the *Debug Runtime* packages of Visual Studio and the hidden components owned by a bundle
-- ✅ Checks the system again at the end and reports anything still installed
-- ✅ **Reinstall** option: installs the latest Visual C++ v14 Redistributable (x64 and x86) with `winget`
+- ✅ Checks the system again at the end and reports anything still installed, hidden runtimes included
+- ✅ **Reinstall** option: installs the latest Visual C++ v14 Redistributable (x64 and x86) with `winget`, after checking that `winget` works **before** removing anything
 - ✅ Detailed log (`remove-vcredist-log.txt`), CSV report (`remove-vcredist-report.csv`) and exit codes that tell how the run went (see below)
 
 ## 🚀 Usage
@@ -36,6 +36,8 @@ Script that **removes every Microsoft Visual C++ Redistributable** installed on 
 3. **Recommended:** choose **[D]** first to preview what would be removed
 4. Run it again and choose **[R]** to remove everything and reinstall the latest runtime, or **[Y]** to remove only
 5. Restart your PC to complete the removal
+
+> 💾 Save your work and close the open programs first: the ones that use these runtimes may stop working until the restart.
 
 > ⚠️ **Warning:** many games and applications need the Visual C++ runtimes and **will not start** until they are installed again. Choose **[R]**, or reinstall them yourself afterwards (see below). Applications that ship an older runtime (for example 2008 or 2010) may ask you to reinstall that version too.
 
@@ -60,7 +62,8 @@ powershell -ExecutionPolicy Bypass -File .\remove-vcredist.ps1 -Force -Reinstall
 
 - Windows 10 or Windows 11
 - Administrator privileges (not needed for the dry run)
-- `winget` only for the reinstall option
+- `winget` only for the reinstall option: if it is missing, the script stops before changing anything
+- Both files in a **local** folder (a mapped network drive is not visible to the administrator session)
 
 ## 🔍 What exactly is removed
 
@@ -80,7 +83,7 @@ Not removed: the `Debug Runtime` packages (they belong to Visual Studio) and the
 
 1. **Scan**: reads the registry and lists the matching packages
 2. **Bundles**: runs the cached setup of each bundle (2012 and later) in quiet mode
-3. **MSI packages**: uninstalls the remaining packages with `msiexec /x`, skipping those already removed by their bundle
+3. **MSI packages**: uninstalls the remaining packages with `msiexec /x` (with `MSIRESTARTMANAGERCONTROL=Disable`, so that Windows Installer does not close the open programs), skipping those already removed by their bundle
 4. **Verification**: scans the registry again and reports anything still installed
 5. **Reinstall** (optional): installs `Microsoft.VCRedist.2015+.x64` and `Microsoft.VCRedist.2015+.x86` with `winget`
 
@@ -89,21 +92,26 @@ Not removed: the `Debug Runtime` packages (they belong to Visual Studio) and the
 | Code | Meaning |
 |---|---|
 | `0` | Completed, nothing left behind |
-| `1` | Completed with warnings (see the log) |
-| `2` | Fatal error, e.g. not administrator (nothing was changed) |
+| `2` | Fatal error, e.g. not administrator, 32-bit PowerShell or `winget` missing with `-Reinstall` (nothing was changed) |
+| `10` | Completed with warnings (see the log) |
+
+`1` is what PowerShell itself returns when it cannot run the script, for example because a company policy blocks it: nothing was changed. In version 1.0.0 it meant "completed with warnings".
 
 ### Log and report
 
 Both are created next to the script (or in `%TEMP%` if that folder is not writable) and are recreated at each run:
 
 - `remove-vcredist-log.txt`: everything that was found, run or skipped, with every warning
-- `remove-vcredist-report.csv`: one row per package with its product code and the result
+- `remove-vcredist-report.csv`: one row per package with its product code and the result (not created when there is nothing to report)
+
+The paths in the log can contain your Windows user name: have a look before sharing it.
 
 ## 🧯 Troubleshooting
 
 - **A package is still installed and Visual Studio is present**: the 2015+ runtime is in use by Visual Studio, which keeps it installed. Remove it from the Visual Studio Installer, or leave it.
 - **`The system cannot find the file specified`**: the cached setup in `C:\ProgramData\Package Cache` was deleted. Install the same version again (or the latest one) and then run the script again.
-- **`Failed (another installation is in progress)`**: wait for Windows Update or the other installer to finish, then run the script again.
+- **`hidden runtime(s) still installed`**: they belong to another product, usually Visual Studio, or were left by a damaged setup.
+- **`Failed (another installation is in progress)`**: the script already waited and tried again. Wait for Windows Update or the other installer to finish, then run the script again.
 
 ### Reinstall the runtimes manually
 
