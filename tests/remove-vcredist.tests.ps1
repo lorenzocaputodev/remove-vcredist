@@ -142,6 +142,8 @@ $timeoutMessage = ''
 try { $null = Invoke-CapturedProcess -FilePath "$env:SystemRoot\System32\ping.exe" -Arguments '-n 30 127.0.0.1' -TimeoutSeconds 1 }
 catch { $timeoutMessage = $_.Exception.Message }
 Assert-Equal $timeoutMessage 'timed out after 1 seconds' 'stuck process is stopped'
+Assert-Equal (Test-Winget "$env:SystemRoot\System32\whoami.exe") $false 'winget that does not answer is rejected'
+Assert-Equal (Test-Winget '') $false 'missing winget is rejected'
 
 # --- Another installation in progress ---
 $script:FakeExitCodes = New-Object System.Collections.Generic.Queue[int]

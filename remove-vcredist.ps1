@@ -357,38 +357,45 @@ function Uninstall-VCRedistPackage {
     return $row
 }
 
+function Get-WingetPath {
+    return [string](Get-Command winget.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+}
+
+function Test-Winget {
+    param([string]$Path)
+
+    if (-not $Path) { return $false }
+    try { return (Invoke-CapturedProcess $Path '--version' 60).ExitCode -eq 0 } catch { return $false }
+}
+
 function Install-LatestVCRedist {
     Out-Log ''
     Out-Log 'Reinstalling the latest Visual C++ v14 Redistributable (winget)' 'White'
 
     $architectures = if ([Environment]::Is64BitOperatingSystem) { 'x64', 'x86' } else { 'x86' }
-    $winget = Get-Command winget.exe -ErrorAction SilentlyContinue
+    $winget = Get-WingetPath
 
     foreach ($arch in $architectures) {
         $id = $WingetPackageIds[$arch]
-        $wingetArgs = 'install', '--id', $id, '--exact', '--silent', '--accept-package-agreements', '--accept-source-agreements'
+        $wingetArgs = "install --id $id --exact --source winget --silent --disable-interactivity --accept-package-agreements --accept-source-agreements"
         $row = [pscustomobject]@{ Package = $id; Version = ''; ProductCode = ''; Type = 'winget'; Result = ''; Reboot = $false }
 
         if ($DryRun) {
-            Write-Status ('Would run: winget {0}' -f ($wingetArgs -join ' ')) 'DRY'
+            Write-Status "Would run: winget $wingetArgs" 'DRY'
             $row.Result = 'Dry run'
         }
-        elseif (-not $winget) {
-            Write-Status "winget not found: install it manually from https://aka.ms/vc14/vc_redist.$arch.exe" 'WARN'
-            $row.Result = 'Failed (winget not found)'
-        }
         else {
-            Write-Status ('Running: winget {0}' -f ($wingetArgs -join ' '))
-            $output = & $winget.Source @wingetArgs 2>&1 | Out-String
-            $exitCode = $LASTEXITCODE
-            Write-NativeOutput $output
-            if ($exitCode -eq 0 -or $exitCode -eq $WingetNoUpgradeExitCode) {
+            Write-Status "Running: winget $wingetArgs"
+            try {
+                $run = Invoke-CapturedProcess $winget $wingetArgs $UninstallTimeoutSeconds
+                Write-NativeOutput $run.Output
+                if ($run.ExitCode -notin 0, $WingetNoUpgradeExitCode) { throw ('winget exit code 0x{0:X8}' -f $run.ExitCode) }
                 Write-Status 'Installed' 'OK'
                 $row.Result = 'Installed'
             }
-            else {
-                Write-Status ('winget failed (exit code 0x{0:X8})' -f $exitCode) 'WARN'
-                $row.Result = 'Failed (winget exit code 0x{0:X8})' -f $exitCode
+            catch {
+                Write-Status "Failed: $($_.Exception.Message). Install it manually from https://aka.ms/vc14/vc_redist.$arch.exe" 'WARN'
+                $row.Result = "Failed ($($_.Exception.Message))"
             }
         }
         $row
@@ -411,6 +418,15 @@ Out-Log '============================================================' 'White'
 Write-Status ('Computer: {0} | User: {1}\{2}' -f $env:COMPUTERNAME, $env:USERDOMAIN, $env:USERNAME)
 if ($script:LogFile) { Write-Status "Log: $script:LogFile" }
 else { Write-Status 'The log file could not be created: messages are shown on screen only' 'WARN' }
+
+if ($Reinstall -and -not (Test-Winget (Get-WingetPath))) {
+    $advice = 'winget is missing or does not work for this account, so the latest runtime cannot be reinstalled'
+    if ($DryRun) { Write-Status $advice 'WARN' }
+    else {
+        Write-Status "$advice. Nothing has been changed: remove without reinstalling, or install winget first." 'ERR'
+        exit 2
+    }
+}
 
 $packages = @(Get-VCRedistPackage)
 $results = New-Object System.Collections.Generic.List[object]
