@@ -208,28 +208,45 @@ function Get-UninstallCommand {
     return [pscustomobject]@{ Kind = 'Bundle'; FilePath = $command.FilePath; Arguments = (Add-BundleSwitch $command.Arguments) }
 }
 
-function Get-VCRedistPackage {
+function Get-RegistryValue {
+    param([Microsoft.Win32.RegistryKey]$Key, [string]$Name)
+
+    try { return $Key.GetValue($Name) } catch { return $null }
+}
+
+function Get-VCRedistEntry {
     $seen = @{}
-    $packages = foreach ($entry in @(Get-ItemProperty -Path $UninstallRegistryPaths -ErrorAction SilentlyContinue)) {
-        $name = ([string]$entry.DisplayName).Trim()
-        if (-not (Test-VCRedistEntry $name $entry.SystemComponent)) { continue }
+    foreach ($entry in @(Get-Item -Path $UninstallRegistryPaths -ErrorAction SilentlyContinue)) {
+        $name = ([string](Get-RegistryValue $entry 'DisplayName')).Trim()
+        if (-not (Test-VCRedistEntry $name $null)) { continue }
         if ($seen.ContainsKey($entry.PSChildName)) { continue }
         $seen[$entry.PSChildName] = $true
 
-        $package = [pscustomobject]@{
+        [pscustomobject]@{
             Name             = $name
-            Version          = [string]$entry.DisplayVersion
+            Version          = [string](Get-RegistryValue $entry 'DisplayVersion')
             Key              = $entry.PSChildName
             RegistryPath     = $entry.PSPath
-            Uninstall        = [string]$entry.UninstallString
-            QuietUninstall   = [string]$entry.QuietUninstallString
-            WindowsInstaller = $entry.WindowsInstaller
+            Uninstall        = [string](Get-RegistryValue $entry 'UninstallString')
+            QuietUninstall   = [string](Get-RegistryValue $entry 'QuietUninstallString')
+            WindowsInstaller = Get-RegistryValue $entry 'WindowsInstaller'
+            SystemComponent  = Get-RegistryValue $entry 'SystemComponent'
             Command          = $null
         }
+    }
+}
+
+function Get-VCRedistPackage {
+    $packages = foreach ($package in @(Get-VCRedistEntry)) {
+        if (-not (Test-VCRedistEntry $package.Name $package.SystemComponent)) { continue }
         $package.Command = Get-UninstallCommand $package
         $package
     }
     return @($packages | Sort-Object @{ Expression = { $_.Command.Kind -eq 'MSI' } }, Name)
+}
+
+function Get-HiddenRuntime {
+    return @(Get-VCRedistEntry | Where-Object { $_.SystemComponent -eq 1 } | Sort-Object Name)
 }
 
 function Get-ExitCodeResult {
@@ -352,7 +369,7 @@ Write-Status ('Computer: {0} | User: {1}\{2}' -f $env:COMPUTERNAME, $env:USERDOM
 if ($script:LogFile) { Write-Status "Log: $script:LogFile" }
 else { Write-Status 'The log file could not be created: messages are shown on screen only' 'WARN' }
 
-$packages = Get-VCRedistPackage
+$packages = @(Get-VCRedistPackage)
 $results = New-Object System.Collections.Generic.List[object]
 
 Out-Log ''

@@ -9,6 +9,7 @@ $source = Get-Content -LiteralPath $scriptPath -Raw
 $marker = $source.IndexOf('# --- MAIN ---')
 if ($marker -lt 0) { throw 'Main marker not found in remove-vcredist.ps1' }
 . ([scriptblock]::Create($source.Substring(0, $marker)))
+$ErrorActionPreference = 'Stop'
 
 $script:Failures = 0
 $script:Checks = 0
@@ -52,6 +53,44 @@ foreach ($name in $excluded) {
 
 Assert-Equal (Test-VCRedistEntry 'Microsoft Visual C++ 2022 X64 Minimum Runtime - 14.51.36247' 1) $false 'hidden bundle component ignored'
 Assert-Equal (Test-VCRedistEntry 'Microsoft Visual C++ 2013 x64 Minimum Runtime - 12.0.40664' 0) $true 'visible component detected'
+
+# --- Registry scan ---
+$testKeyPath = 'Software\RemoveVCRedistTest-' + [guid]::NewGuid().ToString('N')
+$regFile = Join-Path $env:TEMP ('remove-vcredist-test-' + [guid]::NewGuid().ToString('N') + '.reg')
+$realUninstallPaths = $UninstallRegistryPaths
+try {
+    [IO.File]::WriteAllText($regFile, @"
+Windows Registry Editor Version 5.00
+
+[HKEY_CURRENT_USER\$testKeyPath\A-Damaged]
+"DisplayName"="Other program"
+"NoModify"=hex(4):01,00,00,00,00,00,00,00,00
+
+[HKEY_CURRENT_USER\$testKeyPath\B-Package]
+"DisplayName"="Microsoft Visual C++ 2013 Redistributable (x64) - 12.0.40664"
+"UninstallString"="C:\\Cache\\vcredist_x64.exe /uninstall"
+
+[HKEY_CURRENT_USER\$testKeyPath\C-Hidden]
+"DisplayName"="Microsoft Visual C++ 2022 X64 Minimum Runtime - 14.51.36247"
+"UninstallString"="MsiExec.exe /X{1D8E6291-B0D5-35EC-8441-6616F567A0F7}"
+"SystemComponent"=dword:00000001
+
+[HKEY_CURRENT_USER\$testKeyPath\D-HiddenDebug]
+"DisplayName"="Microsoft Visual C++ 2022 X64 Debug Runtime - 14.51.36247"
+"SystemComponent"=dword:00000001
+"@, [Text.Encoding]::Unicode)
+    Start-Process -FilePath reg.exe -ArgumentList "import `"$regFile`"" -WindowStyle Hidden -Wait
+    Set-Variable -Name UninstallRegistryPaths -Value "HKCU:\$testKeyPath\*"
+    $found = @(Get-VCRedistPackage)
+    Assert-Equal $found.Count 1 'package found next to a damaged entry'
+    Assert-Equal $found[0].Key 'B-Package' 'key of the package'
+    Assert-Equal ((@(Get-HiddenRuntime) | ForEach-Object { $_.Name }) -join ',') 'Microsoft Visual C++ 2022 X64 Minimum Runtime - 14.51.36247' 'hidden runtimes, debug excluded'
+}
+finally {
+    Set-Variable -Name UninstallRegistryPaths -Value $realUninstallPaths
+    Remove-Item -LiteralPath $regFile -Force -ErrorAction SilentlyContinue
+    [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($testKeyPath, $false)
+}
 
 # --- Command line parsing ---
 $quoted = Split-CommandLine '"C:\ProgramData\Package Cache\{0e3bb569-69d6-4c34-bff9-c2f81db5e5f0}\VC_redist.x64.exe"  /uninstall'
