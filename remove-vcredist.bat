@@ -8,16 +8,29 @@ setlocal
 :: ============================================================
 
 :: --- Administrator elevation ---
+set "POWERSHELL=%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"
+if exist "%SystemRoot%\Sysnative\WindowsPowerShell\v1.0\powershell.exe" set "POWERSHELL=%SystemRoot%\Sysnative\WindowsPowerShell\v1.0\powershell.exe"
+
 if "%~1"=="ELEVATED" goto :main
 
-fltmc >nul 2>&1
+"%SystemRoot%\System32\fltmc.exe" >nul 2>&1
 if %errorlevel% EQU 0 goto :main
 
 echo Requesting administrator privileges...
 set "RV_SELF=%~f0"
-powershell -NoProfile -Command "try { Start-Process -FilePath $env:RV_SELF -ArgumentList 'ELEVATED' -Verb RunAs -ErrorAction Stop } catch { exit 1 }" >nul 2>&1
+"%POWERSHELL%" -NoProfile -Command "try { $p = $env:RV_SELF; if ($p -match '^[A-Za-z]:' -and ([IO.DriveInfo]$p.Substring(0, 2)).DriveType -eq 'Network') { exit 3 }; $q = [string][char]34; Start-Process -FilePath $env:SystemRoot\System32\cmd.exe -ArgumentList ('/c ' + $q + $q + $p + $q + ' ELEVATED' + $q) -Verb RunAs -ErrorAction Stop } catch { exit 1 }" >nul 2>&1
+if errorlevel 3 goto :network_drive
 if errorlevel 1 goto :elevation_failed
 exit /B
+
+:network_drive
+echo.
+echo ERROR: this folder is on a network drive, which is not visible
+echo to the administrator session. Copy both files to a local folder
+echo and run the script from there. Nothing has been changed.
+echo.
+pause
+exit /B 2
 
 :elevation_failed
 echo.
@@ -25,7 +38,7 @@ echo ERROR: administrator privileges are required, but the request
 echo was denied or could not be shown. Nothing has been changed.
 echo.
 pause
-exit /B 1
+exit /B 2
 
 
 :main
@@ -44,6 +57,7 @@ echo.
 echo  - Games and applications that need them will not start
 echo    until the runtimes are installed again: choose [R] to
 echo    reinstall the latest v14 runtime right away.
+echo  - Save your work and close the open programs first.
 echo  - Debug runtimes of Visual Studio are left alone.
 echo  - A log and a CSV report are saved next to this script.
 echo.
@@ -52,8 +66,9 @@ echo    [R] Remove all, then reinstall the latest v14 (winget)
 echo    [D] Dry run: show what would be done, change nothing
 echo    [N] Cancel
 echo.
-choice /C YRDN /N /M "Your choice: "
+"%SystemRoot%\System32\choice.exe" /C YRDN /N /M "Your choice: "
 if errorlevel 4 goto :cancelled
+if not errorlevel 1 goto :cancelled
 
 set "PSARGS=-Force"
 set "DRYRUN="
@@ -66,7 +81,7 @@ if errorlevel 2 set "PSARGS=-Force -Reinstall"
 
 :run
 echo.
-powershell -NoProfile -ExecutionPolicy Bypass -File "%PS1%" %PSARGS%
+"%POWERSHELL%" -NoProfile -ExecutionPolicy Bypass -File "%PS1%" %PSARGS%
 set "RC=%errorlevel%"
 
 echo.
@@ -108,7 +123,7 @@ goto :end
 :missing_ps1
 echo ERROR: remove-vcredist.ps1 not found next to this script.
 echo Both files must be in the same folder. Nothing has been changed.
-set "RC=1"
+set "RC=2"
 goto :end
 
 :end
