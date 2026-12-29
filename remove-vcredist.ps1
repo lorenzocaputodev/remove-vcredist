@@ -34,7 +34,8 @@
     .\remove-vcredist.ps1 -Force -Reinstall
 
 .NOTES
-    Exit codes: 0 completed, 1 completed with warnings, 2 fatal error.
+    Exit codes: 0 completed, 2 fatal error (nothing was changed), 10 completed
+    with warnings. PowerShell itself returns 1 when it cannot run the script.
 #>
 #Requires -Version 5.1
 [CmdletBinding()]
@@ -126,6 +127,7 @@ function Initialize-Log {
     foreach ($dir in @($Directory, $env:TEMP)) {
         if (-not $dir) { continue }
         try {
+            $dir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($dir)
             $path = Join-Path $dir 'remove-vcredist-log.txt'
             [IO.File]::WriteAllText($path, '', $Utf8NoBom)
             $script:LogFile = $path
@@ -404,18 +406,23 @@ function Install-LatestVCRedist {
 
 # --- MAIN ---
 
+if ([Environment]::Is64BitOperatingSystem -and -not [Environment]::Is64BitProcess) {
+    Write-Status 'This is the 32-bit PowerShell, which cannot see the 64-bit packages: run remove-vcredist.bat or the 64-bit PowerShell. Nothing has been changed.' 'ERR'
+    exit 2
+}
 if (-not $DryRun -and -not (Test-IsAdministrator)) {
     Write-Status 'Administrator privileges are required: run remove-vcredist.bat or an elevated PowerShell. Nothing has been changed.' 'ERR'
     exit 2
 }
 
 Initialize-Log $OutputDir
+$reportFile = Join-Path $script:LogDir 'remove-vcredist-report.csv'
+Remove-Item -LiteralPath $reportFile -Force -ErrorAction SilentlyContinue
 
 $modeName = if ($DryRun) { 'DRY RUN - nothing will be changed' } else { 'removal' }
 Out-Log '============================================================' 'White'
 Out-Log " Microsoft Visual C++ Redistributable remover ($modeName)" 'White'
 Out-Log '============================================================' 'White'
-Write-Status ('Computer: {0} | User: {1}\{2}' -f $env:COMPUTERNAME, $env:USERDOMAIN, $env:USERNAME)
 if ($script:LogFile) { Write-Status "Log: $script:LogFile" }
 else { Write-Status 'The log file could not be created: messages are shown on screen only' 'WARN' }
 
@@ -488,7 +495,6 @@ if ($Reinstall) {
 Out-Log ''
 Out-Log '============================================================' 'White'
 if ($results.Count -gt 0) {
-    $reportFile = Join-Path $script:LogDir 'remove-vcredist-report.csv'
     try {
         $results | Select-Object Package, Version, ProductCode, Type, Result |
             Export-Csv -LiteralPath $reportFile -NoTypeInformation -Encoding UTF8 -ErrorAction Stop
@@ -509,5 +515,5 @@ else {
     }
 }
 
-if ($script:WarningCount -gt 0) { exit 1 }
+if ($script:WarningCount -gt 0) { exit 10 }
 exit 0
